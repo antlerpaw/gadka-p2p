@@ -6,9 +6,10 @@ Play: https://antlerpaw.github.io/gadka-p2p/
 
 Room: `antlerpaw-gadka`. Nicknames: cwel, debil, pedal, jan, guest.
 
-How it works: Trystero over public Nostr relays for signaling, WebRTC data channels for messages and presence. Messages go peer to peer and are not stored. If nobody is online, nobody receives the message. Public relays see signaling metadata, not a hosted chat log. Nicknames are not authenticated, anyone can pick any nick.
+How it works: Trystero 0.21.5 over public Nostr relays for signaling, WebRTC data channels for messages and presence. The Trystero library is vendored locally in `vendor/trystero-nostr.mjs` (MIT, license in `vendor/trystero-LICENSE.txt`), no CDN at runtime, so the page loads on phones even when esm.run is unreachable. Messages go peer to peer and are not stored. If nobody is online, nobody receives the message. Public relays see signaling metadata, not a hosted chat log. Nicknames are not authenticated, anyone can pick any nick.
 
 Hand drawn rule: no AI graphics, this page has no generated images.
 
 ## News
+- 2026-12-25: Fixed failed to load p2p library on phones. Trystero vendored locally instead of esm.run CDN, extra Nostr relays, mobile input zoom fix.
 - 2026-12-25: P2P chat live, room antlerpaw-gadka, presence, nicknames, no accounts.

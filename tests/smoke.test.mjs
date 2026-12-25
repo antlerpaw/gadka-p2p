@@ -1,7 +1,16 @@
 import fs from 'node:fs';import assert from 'node:assert';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const readme=fs.readFileSync(new URL('../README.md',import.meta.url),'utf8');
-assert(html.includes('antlerpaw-gadka'));assert(html.includes('trystero/nostr'));
+const vendor=fs.readFileSync(new URL('../vendor/trystero-nostr.mjs',import.meta.url),'utf8');
+assert(html.includes('antlerpaw-gadka'));
+assert(html.includes("./vendor/trystero-nostr.mjs"),'vendored local import');
+assert(!html.includes('esm.run'),'no CDN esm.run');
+assert(!/import\(['"]https?:/.test(html),'no remote dynamic import');
+assert(vendor.length>10000,'vendor bundle present');
+assert(vendor.includes('joinRoom'),'vendor exports joinRoom');
+assert(!/from\s*["']https?:/.test(vendor),'vendor has no remote imports');
+assert(fs.existsSync(new URL('../vendor/trystero-LICENSE.txt',import.meta.url)));
+assert(html.includes('width=device-width'),'mobile viewport');
 for(const n of ['cwel','debil','pedal','jan'])assert(html.includes(n));
 assert(!html.includes('—')&&!readme.includes('—'));
 console.log('smoke ok');

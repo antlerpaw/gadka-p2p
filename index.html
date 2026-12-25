@@ -6,8 +6,9 @@ body{font-family:ui-monospace,monospace;background:#111;color:#eee;margin:0;disp
 header{padding:12px;background:#1d1d2b;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 h1{font-size:18px;margin:0} #status{color:#9f9} #peers{color:#fc9}
 #log{flex:1;overflow:auto;padding:12px;line-height:1.5} .msg b{color:#f9c} .sys{color:#888}
-form{display:flex;gap:8px;padding:12px;background:#1d1d2b} input,select,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #444;background:#222;color:#eee}
-#text{flex:1} button{background:#5b2a86;cursor:pointer}
+form{display:flex;gap:8px;padding:12px;background:#1d1d2b} input,select,button{font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1px solid #444;background:#222;color:#eee}
+#text{flex:1;min-width:0} button{background:#5b2a86;cursor:pointer}
+@media (max-width:640px){header{padding:8px;gap:6px}h1{font-size:15px}form{padding:8px}#log{padding:8px}}
 </style></head><body>
 <header><h1>antlerpaw #gadka p2p</h1><span id="status">connecting</span><span id="peers">peers 0</span>
 <label>nick <select id="nick"><option>cwel</option><option>debil</option><option>pedal</option><option>jan</option><option>guest</option></select></label></header>
@@ -20,8 +21,9 @@ function add(nick,text,sys=false){const d=document.createElement('div');d.classN
 add('system','joining room antlerpaw-gadka via nostr relays, WebRTC data channels',true);
 let sendMsg,sendPresence;
 try{
- const {joinRoom}=await import('https://esm.run/trystero/nostr');
- const room=joinRoom({appId:'antlerpaw-gadka-v1'},'antlerpaw-gadka');
+ const {joinRoom}=await import('./vendor/trystero-nostr.mjs?v=2');
+ const relayUrls=['relay.damus.io','nos.lol','relay.nostr.band','nostr.mom','relay.primal.net','offchain.pub','eu.purplerelay.com','nostr.data.haus'];
+ const room=joinRoom({appId:'antlerpaw-gadka-v1',relayUrls},'antlerpaw-gadka');
  [sendMsg]=room.makeAction('msg'); const [,getMsg]=room.makeAction('msg');
  [sendPresence]=room.makeAction('presence'); const [,getPresence]=room.makeAction('presence');
  const peers=new Map();
