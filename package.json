@@ -1,1 +1,1 @@
-{"name":"gadka-p2p","private":true,"type":"module","scripts":{"test":"node tests/smoke.test.mjs"}}
+{"name":"gadka-p2p","private":true,"type":"module","scripts":{"test":"node --test tests/*.test.mjs"}}

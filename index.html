@@ -15,25 +15,26 @@ form{display:flex;gap:8px;padding:12px;background:#1d1d2b} input,select,button{f
 <main id="log"></main>
 <form id="form"><input id="text" autocomplete="off" placeholder="message, no account, p2p" maxlength="2000"><button>send</button></form>
 <script type="module">
+import { createChatCore, formatTime } from './chat-core.js';
 const log=document.querySelector('#log'),status=document.querySelector('#status'),peersEl=document.querySelector('#peers'),nickEl=document.querySelector('#nick');
 nickEl.value=localStorage.getItem('gadka-nick')||'guest';
 function add(nick,text,sys=false){const d=document.createElement('div');d.className=sys?'sys':'msg';const b=document.createElement('b');b.textContent=nick+' ';d.append(b,document.createTextNode(text));log.append(d);log.scrollTop=log.scrollHeight;}
 add('system','joining room antlerpaw-gadka via nostr relays, WebRTC data channels',true);
 let sendMsg,sendPresence;
+const core=createChatCore();
 try{
  const {joinRoom}=await import('./vendor/trystero-nostr.mjs?v=2');
  const relayUrls=['relay.damus.io','nos.lol','relay.nostr.band','nostr.mom','relay.primal.net','offchain.pub','eu.purplerelay.com','nostr.data.haus'];
  const room=joinRoom({appId:'antlerpaw-gadka-v1',relayUrls},'antlerpaw-gadka');
  [sendMsg]=room.makeAction('msg'); const [,getMsg]=room.makeAction('msg');
  [sendPresence]=room.makeAction('presence'); const [,getPresence]=room.makeAction('presence');
- const peers=new Map();
- function renderPeers(){peersEl.textContent='peers '+peers.size+' '+[...peers.values()].join(', ');}
- getMsg((data,id)=>{if(data&&typeof data.text==='string')add(String(data.nick||id.slice(0,6)).slice(0,24),data.text.slice(0,2000));});
- getPresence((data,id)=>{peers.set(id,String(data.nick||'guest').slice(0,24));renderPeers();});
+ function renderPeers(){const peers=core.listPeers();peersEl.textContent='peers '+peers.length+' '+peers.map(peer=>peer.nick).join(', ');}
+ getMsg((data,id)=>{const message=core.acceptMessage(data,id);if(message)add(message.nick,message.text+'  '+formatTime(message.ts));});
+ getPresence((data,id)=>{if(core.updatePresence(data,id))renderPeers();});
  room.onPeerJoin(id=>{add('system','peer joined '+id.slice(0,6),true);sendPresence({nick:nickEl.value},id);});
- room.onPeerLeave(id=>{add('system','peer left '+(peers.get(id)||id.slice(0,6)),true);peers.delete(id);renderPeers();});
+ room.onPeerLeave(id=>{const peer=core.listPeers().find(item=>item.id===id);add('system','peer left '+(peer?.nick||id.slice(0,6)),true);core.removePeer(id);renderPeers();});
  status.textContent='online p2p'; renderPeers();
- setInterval(()=>sendPresence({nick:nickEl.value}),5000);
+ setInterval(()=>{sendPresence({nick:nickEl.value});if(core.expirePresence().length)renderPeers();},5000);
 }catch(e){status.textContent='failed to load p2p library';add('system',String(e),true);}
 nickEl.onchange=()=>{localStorage.setItem('gadka-nick',nickEl.value);if(sendPresence)sendPresence({nick:nickEl.value});};
 document.querySelector('#form').onsubmit=e=>{e.preventDefault();const t=document.querySelector('#text');const text=t.value.trim();if(!text)return;t.value='';add(nickEl.value,text);if(sendMsg)sendMsg({nick:nickEl.value,text,ts:Date.now()});else add('system','not connected, message only local',true);};
