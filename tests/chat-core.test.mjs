@@ -96,3 +96,52 @@ test('formatTime returns a readable time for finite timestamps and empty string 
   assert.match(formatTime(1_700_000_000_000, 'en-GB'), /^\d{2}:\d{2}$/);
   assert.equal(formatTime(NaN), '');
 });
+
+test('outbox delivers a valid queued message and removes it after success', async () => {
+  const { core, now } = setup();
+  const sent = [];
+  const message = { nick: ' N ', text: ' hello ', ts: now() };
+  assert.deepEqual(core.enqueueMessage('m1', message, (...args) => sent.push(args)), { ok: true, id: 'm1' });
+  assert.deepEqual(await core.flushOutbox(), { results: [{ id: 'm1', status: 'sent' }], expired: [] });
+  assert.deepEqual(sent, [[{ nick: 'N', text: 'hello', ts: now() }, 'm1']]);
+  assert.deepEqual(core.listOutbox(), []);
+});
+
+test('outbox retries failed sends with exponential backoff', async () => {
+  const { core, now, setNow } = setup({ outboxBaseDelayMs: 100, outboxMaxDelayMs: 250 });
+  let attempts = 0;
+  core.enqueueMessage('retry', { nick: 'n', text: 'x', ts: now() }, () => { attempts++; throw new Error('offline'); });
+  const first = await core.flushOutbox();
+  assert.deepEqual(first.results, [{ id: 'retry', status: 'retry', attempts: 1, nextAttemptAt: now() + 100 }]);
+  assert.deepEqual((await core.flushOutbox()).results, []);
+  setNow(now() + 100);
+  const second = await core.flushOutbox();
+  assert.deepEqual(second.results, [{ id: 'retry', status: 'retry', attempts: 2, nextAttemptAt: now() + 200 }]);
+  assert.equal(attempts, 2);
+});
+
+test('outbox deduplicates active ids and validates messages through core rules', () => {
+  const { core, now } = setup();
+  const send = () => true;
+  assert.deepEqual(core.enqueueMessage('same', { nick: 'n', text: 'x', ts: now() }, send), { ok: true, id: 'same' });
+  assert.deepEqual(core.enqueueMessage('same', { nick: 'n', text: 'different', ts: now() }, send), { ok: false, reason: 'duplicate' });
+  assert.deepEqual(core.enqueueMessage('bad', { nick: 'n', text: 'x', ts: now() - 5 * 60_000 - 1 }, send), { ok: false, reason: 'invalid' });
+});
+
+test('outbox rejects new entries when its size limit is reached', () => {
+  const { core, now } = setup({ outboxMaxSize: 1 });
+  const message = { nick: 'n', text: 'x', ts: now() };
+  assert.equal(core.enqueueMessage('one', message, () => true).ok, true);
+  assert.deepEqual(core.enqueueMessage('two', message, () => true), { ok: false, reason: 'full' });
+  assert.equal(core.listOutbox().length, 1);
+});
+
+test('outbox expires old entries before retrying and reports their ids', async () => {
+  const { core, now, setNow } = setup({ outboxMaxAgeMs: 1000 });
+  let attempts = 0;
+  core.enqueueMessage('old', { nick: 'n', text: 'x', ts: now() }, () => { attempts++; throw new Error('offline'); });
+  setNow(now() + 1000);
+  assert.deepEqual(await core.flushOutbox(), { results: [], expired: ['old'] });
+  assert.equal(attempts, 0);
+  assert.deepEqual(core.listOutbox(), []);
+});
