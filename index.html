@@ -6,6 +6,7 @@ body{font-family:ui-monospace,monospace;background:#111;color:#eee;margin:0;disp
 header{padding:12px;background:#1d1d2b;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 h1{font-size:18px;margin:0} #status{color:#9f9} #peers{color:#fc9}
 #log{flex:1;overflow:auto;padding:12px;line-height:1.5} .msg b{color:#f9c} .sys{color:#888}
+#history-tools{display:flex;gap:8px;padding:8px 12px;background:#181820;align-items:center;flex-wrap:wrap} #history-search{flex:1;min-width:120px}
 form{display:flex;gap:8px;padding:12px;background:#1d1d2b} input,select,button{font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1px solid #444;background:#222;color:#eee}
 #text{flex:1;min-width:0} button{background:#5b2a86;cursor:pointer}
 @media (max-width:640px){header{padding:8px;gap:6px}h1{font-size:15px}form{padding:8px}#log{padding:8px}}
@@ -13,12 +14,14 @@ form{display:flex;gap:8px;padding:12px;background:#1d1d2b} input,select,button{f
 <header><h1>antlerpaw #gadka p2p</h1><span id="status">connecting</span><span id="peers">peers 0</span>
 <label>nick <select id="nick"><option>cwel</option><option>debil</option><option>pedal</option><option>jan</option><option>guest</option></select></label></header>
 <main id="log"></main>
+<section id="history-tools" aria-label="Message history"><input id="history-search" type="search" placeholder="search local history"><button id="export-history" type="button">export JSON</button><button id="import-history" type="button">import JSON</button><input id="history-file" type="file" accept="application/json,.json" hidden></section>
 <form id="form"><input id="text" autocomplete="off" placeholder="message, no account, p2p" maxlength="2000"><button>send</button></form>
 <script type="module">
 import { createChatCore, formatTime } from './chat-core.js';
-const log=document.querySelector('#log'),status=document.querySelector('#status'),peersEl=document.querySelector('#peers'),nickEl=document.querySelector('#nick');
+const log=document.querySelector('#log'),status=document.querySelector('#status'),peersEl=document.querySelector('#peers'),nickEl=document.querySelector('#nick'),searchEl=document.querySelector('#history-search');
 nickEl.value=localStorage.getItem('gadka-nick')||'guest';
-function add(nick,text,sys=false){const d=document.createElement('div');d.className=sys?'sys':'msg';const b=document.createElement('b');b.textContent=nick+' ';d.append(b,document.createTextNode(text));log.append(d);log.scrollTop=log.scrollHeight;}
+function renderHistory(){log.replaceChildren();for(const item of core.listHistory({query:searchEl.value})){const d=document.createElement('div');d.className=item.kind==='system'?'sys':'msg';const b=document.createElement('b');b.textContent=item.nick+' ';d.append(b,document.createTextNode(item.text+(item.kind==='message'?'  '+formatTime(item.ts):'')));log.append(d);}log.scrollTop=log.scrollHeight;}
+function add(nick,text,sys=false){core.addHistory({nick,text,ts:Date.now()},sys?'system':'message');renderHistory();}
 add('system','joining room antlerpaw-gadka via nostr relays, WebRTC data channels',true);
 let sendMsg,sendPresence;
 const core=createChatCore();
@@ -29,7 +32,7 @@ try{
  [sendMsg]=room.makeAction('msg'); const [,getMsg]=room.makeAction('msg');
  [sendPresence]=room.makeAction('presence'); const [,getPresence]=room.makeAction('presence');
  function renderPeers(){const peers=core.listPeers();peersEl.textContent='peers '+peers.length+' '+peers.map(peer=>peer.nick).join(', ');}
- getMsg((data,id)=>{const message=core.acceptMessage(data,id);if(message)add(message.nick,message.text+'  '+formatTime(message.ts));});
+ getMsg((data,id)=>{const message=core.acceptMessage(data,id);if(message)add(message.nick,message.text);});
  getPresence((data,id)=>{if(core.updatePresence(data,id))renderPeers();});
  room.onPeerJoin(id=>{add('system','peer joined '+id.slice(0,6),true);sendPresence({nick:nickEl.value},id);});
  room.onPeerLeave(id=>{const peer=core.listPeers().find(item=>item.id===id);add('system','peer left '+(peer?.nick||id.slice(0,6)),true);core.removePeer(id);renderPeers();});
@@ -38,4 +41,9 @@ try{
 }catch(e){status.textContent='failed to load p2p library';add('system',String(e),true);}
 nickEl.onchange=()=>{localStorage.setItem('gadka-nick',nickEl.value);if(sendPresence)sendPresence({nick:nickEl.value});};
 document.querySelector('#form').onsubmit=e=>{e.preventDefault();const t=document.querySelector('#text');const text=t.value.trim();if(!text)return;t.value='';add(nickEl.value,text);if(sendMsg)sendMsg({nick:nickEl.value,text,ts:Date.now()});else add('system','not connected, message only local',true);};
+searchEl.oninput=renderHistory;
+document.querySelector('#export-history').onclick=()=>{const blob=new Blob([core.exportHistory()],{type:'application/json'});const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='gadka-history.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),0);};
+const fileEl=document.querySelector('#history-file');
+document.querySelector('#import-history').onclick=()=>fileEl.click();
+fileEl.onchange=async()=>{const file=fileEl.files?.[0];fileEl.value='';if(!file)return;if(file.size>2_000_000){add('system','history file is too large',true);return;}const result=core.importHistory(await file.text());if(!result.ok){add('system','invalid history JSON',true);return;}renderHistory();};
 </script></body></html>

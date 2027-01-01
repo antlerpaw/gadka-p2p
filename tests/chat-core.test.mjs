@@ -145,3 +145,46 @@ test('outbox expires old entries before retrying and reports their ids', async (
   assert.equal(attempts, 0);
   assert.deepEqual(core.listOutbox(), []);
 });
+
+test('history stores bounded normalized entries, searches and filters without exposing internals', () => {
+  const { core, now } = setup({ historyMaxSize: 2 });
+  assert.deepEqual(core.addHistory({ nick: ' Ada ', text: ' hello ', ts: now() }), { nick: 'Ada', text: 'hello', ts: now(), kind: 'message' });
+  core.addHistory({ nick: 'Bob', text: '<img src=x onerror=1>', ts: now() + 1 });
+  core.addHistory({ nick: 'Ada', text: 'third', ts: now() + 2 });
+  assert.deepEqual(core.listHistory().map(item => item.text), ['<img src=x onerror=1>', 'third']);
+  assert.deepEqual(core.listHistory({ query: 'IMG', nick: 'bob' }).map(item => item.nick), ['Bob']);
+  assert.deepEqual(core.listHistory({ since: now() + 2, limit: 1 }).map(item => item.text), ['third']);
+  const copy = core.listHistory(); copy[0].text = 'changed';
+  assert.equal(core.listHistory()[0].text, '<img src=x onerror=1>');
+  assert.equal(core.addHistory({ nick: 'n', text: 'bad', ts: now() - 300_001 }), null);
+});
+
+test('history JSON export/import validates atomically, clips size and supports replace/clear', () => {
+  const { core, now } = setup({ historyMaxSize: 2 });
+  core.addHistory({ nick: 'Ada', text: 'one', ts: now() });
+  const exported = core.exportHistory();
+  const target = createChatCore({ now, historyMaxSize: 2 });
+  assert.deepEqual(target.importHistory(exported), { ok: true, imported: 1, size: 1 });
+  assert.equal(target.listHistory()[0].text, 'one');
+  assert.deepEqual(target.importHistory('{'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(target.importHistory(JSON.stringify({ format: 'gadka-p2p-history', version: 1, messages: [
+    { nick: 'Valid', text: 'ok', ts: now(), kind: 'message' }, { nick: 'Bad', text: 'x', ts: now(), kind: 'script' },
+  ] })), { ok: false, reason: 'invalid' });
+  assert.equal(target.listHistory().length, 1, 'invalid import makes no partial changes');
+  target.importHistory(JSON.stringify({ format: 'gadka-p2p-history', version: 1, messages: [
+    { nick: 'B', text: 'two', ts: now(), kind: 'message' }, { nick: 'C', text: 'three', ts: now(), kind: 'system' },
+  ] }));
+  assert.deepEqual(target.listHistory().map(item => item.text), ['two', 'three']);
+  assert.deepEqual(target.importHistory(exported, { replace: true }), { ok: true, imported: 1, size: 1 });
+  assert.equal(target.clearHistory(), 1);
+  assert.equal(target.clearHistory(), 0);
+});
+
+test('history import rejects oversized and incompatible documents', () => {
+  const { core } = setup();
+  assert.equal(core.importHistory('x'.repeat(2_000_001)).reason, 'invalid');
+  for (const value of [null, [], { format: 'other', version: 1, messages: [] },
+    { format: 'gadka-p2p-history', version: 2, messages: [] }, { format: 'gadka-p2p-history', version: 1, messages: {} }]) {
+    assert.equal(core.importHistory(JSON.stringify(value)).ok, false);
+  }
+});

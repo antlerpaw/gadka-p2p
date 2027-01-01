@@ -31,12 +31,59 @@ export function createChatCore(options = {}) {
     outboxMaxAgeMs: options.outboxMaxAgeMs ?? 24 * 60 * 60_000,
     outboxBaseDelayMs: options.outboxBaseDelayMs ?? 1000,
     outboxMaxDelayMs: options.outboxMaxDelayMs ?? 60_000,
+    historyMaxSize: options.historyMaxSize ?? 500,
     now: options.now ?? (() => Date.now()),
   };
   const seen = new Map();
   const rates = new Map();
   const peers = new Map();
   const outbox = new Map();
+  const history = [];
+
+  function addHistory(data, kind = 'message') {
+    const message = validateMessage(data);
+    if (!message || !['message', 'system'].includes(kind)) return null;
+    const entry = { ...message, kind };
+    history.push(entry);
+    if (history.length > config.historyMaxSize) history.splice(0, history.length - config.historyMaxSize);
+    return { ...entry };
+  }
+
+  function listHistory({ query = '', nick = '', since = -Infinity, until = Infinity, limit = config.historyMaxSize } = {}) {
+    const search = typeof query === 'string' ? query.trim().toLocaleLowerCase() : '';
+    const author = typeof nick === 'string' ? nick.trim().toLocaleLowerCase() : '';
+    const safeLimit = Number.isInteger(limit) && limit >= 0 ? limit : config.historyMaxSize;
+    return history.filter(item => item.ts >= since && item.ts <= until &&
+      (!author || item.nick.toLocaleLowerCase() === author) &&
+      (!search || item.nick.toLocaleLowerCase().includes(search) || item.text.toLocaleLowerCase().includes(search)))
+      .slice(-safeLimit).map(item => ({ ...item }));
+  }
+
+  function exportHistory() {
+    return JSON.stringify({ format: 'gadka-p2p-history', version: 1, messages: history });
+  }
+
+  function importHistory(serialized, { replace = false } = {}) {
+    if (typeof serialized !== 'string' || serialized.length > 2_000_000) return { ok: false, reason: 'invalid' };
+    let parsed;
+    try { parsed = JSON.parse(serialized); } catch { return { ok: false, reason: 'invalid' }; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.format !== 'gadka-p2p-history' ||
+      parsed.version !== 1 || !Array.isArray(parsed.messages) || parsed.messages.length > 10_000) {
+      return { ok: false, reason: 'invalid' };
+    }
+    const incoming = [];
+    for (const raw of parsed.messages) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !['message', 'system'].includes(raw.kind)) return { ok: false, reason: 'invalid' };
+      const message = validateMessage(raw);
+      if (!message) return { ok: false, reason: 'invalid' };
+      incoming.push({ ...message, kind: raw.kind });
+    }
+    const next = replace ? incoming : [...history, ...incoming];
+    history.splice(0, history.length, ...next.slice(-config.historyMaxSize));
+    return { ok: true, imported: incoming.length, size: history.length };
+  }
+
+  function clearHistory() { const count = history.length; history.length = 0; return count; }
 
   function pruneOutbox(now = config.now()) {
     const expired = [];
@@ -153,5 +200,6 @@ export function createChatCore(options = {}) {
   return {
     acceptMessage, updatePresence, expirePresence, removePeer, listPeers,
     enqueueMessage, flushOutbox, listOutbox, removeOutboxMessage,
+    addHistory, listHistory, exportHistory, importHistory, clearHistory,
   };
 }
