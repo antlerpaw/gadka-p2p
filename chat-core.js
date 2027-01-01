@@ -60,6 +60,27 @@ export function createChatCore(options = {}) {
     return [...byId.values()].sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id));
   }
 
+  // State exports do not carry a shared logical clock. Resolve concurrent records
+  // with a total ordering so every replica picks the same value in either order.
+  function compareCanonical(left, right) {
+    const a = JSON.stringify(left);
+    const b = JSON.stringify(right);
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  function choosePeer(left, right) {
+    if (left.lastSeen !== right.lastSeen) return left.lastSeen > right.lastSeen ? left : right;
+    return compareCanonical(left, right) >= 0 ? left : right;
+  }
+
+  function chooseOutbox(left, right) {
+    if (left.queuedAt !== right.queuedAt) return left.queuedAt > right.queuedAt ? left : right;
+    if (left.attempts !== right.attempts) return left.attempts > right.attempts ? left : right;
+    if (left.nextAttemptAt !== right.nextAttemptAt) return left.nextAttemptAt > right.nextAttemptAt ? left : right;
+    return compareCanonical({ id: left.id, message: left.message, queuedAt: left.queuedAt, attempts: left.attempts, nextAttemptAt: left.nextAttemptAt },
+      { id: right.id, message: right.message, queuedAt: right.queuedAt, attempts: right.attempts, nextAttemptAt: right.nextAttemptAt }) >= 0 ? left : right;
+  }
+
   function addHistory(data, kind = 'message') {
     const entry = normalizeHistoryEntry(data, kind);
     if (!entry) return null;
@@ -153,14 +174,27 @@ export function createChatCore(options = {}) {
       incomingOutbox.set(id, { id, message, queuedAt: raw.queuedAt, attempts: raw.attempts, nextAttemptAt: raw.nextAttemptAt, send: () => false });
     }
     const nextHistory = uniqueHistory(replace ? incomingHistory : [...history, ...incomingHistory]).slice(-config.historyMaxSize);
-    const nextPeers = replace ? new Map(incomingPeers) : new Map([...peers, ...incomingPeers]);
-    const nextOutbox = replace ? new Map(incomingOutbox) : new Map([...outbox, ...incomingOutbox]);
+    const conflicts = { peers: 0, outbox: 0 };
+    const nextPeers = replace ? new Map(incomingPeers) : new Map(peers);
+    const nextOutbox = replace ? new Map(incomingOutbox) : new Map(outbox);
+    if (!replace) {
+      for (const [id, peer] of incomingPeers) {
+        const local = nextPeers.get(id);
+        if (!local) nextPeers.set(id, peer);
+        else { conflicts.peers++; nextPeers.set(id, choosePeer(local, peer)); }
+      }
+      for (const [id, item] of incomingOutbox) {
+        const local = nextOutbox.get(id);
+        if (!local) nextOutbox.set(id, item);
+        else { conflicts.outbox++; nextOutbox.set(id, chooseOutbox(local, item)); }
+      }
+    }
     if (nextPeers.size > 1_000 || nextOutbox.size > config.outboxMaxSize) return fail('limit po scaleniu przekroczony');
     history.splice(0, history.length, ...nextHistory);
     peers.clear(); for (const [id, peer] of nextPeers) peers.set(id, peer);
     outbox.clear(); for (const [id, item] of nextOutbox) outbox.set(id, item);
     const report = `Import zakończony: historia ${incomingHistory.length}, peery ${incomingPeers.size}, kolejka ${incomingOutbox.size}; razem po imporcie ${history.length}, ${peers.size}, ${outbox.size}.`;
-    return { ok: true, imported: { history: incomingHistory.length, peers: incomingPeers.size, outbox: incomingOutbox.size }, size: { history: history.length, peers: peers.size, outbox: outbox.size }, report };
+    return { ok: true, imported: { history: incomingHistory.length, peers: incomingPeers.size, outbox: incomingOutbox.size }, conflicts, size: { history: history.length, peers: peers.size, outbox: outbox.size }, report: `${report} Konflikty rozstrzygnięte: peery ${conflicts.peers}, kolejka ${conflicts.outbox}.` };
   }
 
   function pruneOutbox(now = config.now()) {

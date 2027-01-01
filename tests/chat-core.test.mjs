@@ -287,8 +287,36 @@ test('full state merge deduplicates by id and replaces matching peer and outbox 
   const result = core.importState(JSON.stringify(incoming));
   assert.equal(result.ok, true);
   assert.deepEqual(core.listHistory().map(entry => entry.text), ['same', 'new']);
-  assert.deepEqual(core.listPeers().map(peer => peer.nick), ['New']);
+  assert.deepEqual(core.listPeers().map(peer => peer.nick), ['Old'], 'equal timestamps use the stable tie-break rule');
   assert.deepEqual(core.listOutbox().map(item => ({ text: item.message.text, attempts: item.attempts })), [{ text: 'new queued', attempts: 2 }]);
+});
+
+test('full state merge reports conflicts and converges on the same peer and outbox records', () => {
+  const { now } = setup();
+  const makeReplica = (peer, queuedText, attempts, nextAttemptAt) => {
+    const replica = createChatCore({ now });
+    replica.updatePresence({ nick: peer }, 'shared-peer');
+    replica.enqueueMessage('shared-message', { nick: 'Ada', text: queuedText, ts: now() }, () => true);
+    const state = JSON.parse(replica.exportState());
+    state.outbox[0].attempts = attempts;
+    state.outbox[0].nextAttemptAt = nextAttemptAt;
+    return JSON.stringify(state);
+  };
+  const a = makeReplica('Alpha', 'first', 1, now() + 10);
+  const b = makeReplica('Beta', 'second', 2, now() + 20);
+  const left = createChatCore({ now });
+  const right = createChatCore({ now });
+  left.importState(a);
+  right.importState(b);
+  const leftMerge = left.importState(b);
+  const rightMerge = right.importState(a);
+  assert.deepEqual(leftMerge.conflicts, { peers: 1, outbox: 1 });
+  assert.deepEqual(rightMerge.conflicts, { peers: 1, outbox: 1 });
+  assert.deepEqual(left.listPeers(), right.listPeers());
+  assert.deepEqual(left.listOutbox().map(({ id, message, attempts, nextAttemptAt }) => ({ id, message, attempts, nextAttemptAt })),
+    right.listOutbox().map(({ id, message, attempts, nextAttemptAt }) => ({ id, message, attempts, nextAttemptAt })));
+  assert.equal(left.listPeers()[0].nick, 'Beta');
+  assert.equal(left.listOutbox()[0].message.text, 'second');
 });
 
 test('full state import uses one clock snapshot and keeps all state on invalid peer or outbox timestamps', () => {
