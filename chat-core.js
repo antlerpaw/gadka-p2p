@@ -317,10 +317,32 @@ export function createChatCore(options = {}) {
   function removePeer(peerId) { return peers.delete(peerId); }
   function listPeers() { return [...peers.values()].map(peer => ({ ...peer })); }
 
+  function diagnoseState(now = config.now()) {
+    const peerList = [...peers.values()];
+    const queue = [...outbox.values()];
+    const entries = [...history];
+    const stalePeers = peerList.filter(peer => now - peer.lastSeen >= config.presenceTimeoutMs);
+    const expiredQueue = queue.filter(item => now - item.queuedAt >= config.outboxMaxAgeMs);
+    const dueQueue = queue.filter(item => item.nextAttemptAt <= now && now - item.queuedAt < config.outboxMaxAgeMs);
+    const report = {
+      checkedAt: now,
+      history: {
+        entries: entries.length,
+        oldestAt: entries.length ? entries[0].ts : null,
+        newestAt: entries.length ? entries[entries.length - 1].ts : null,
+      },
+      peers: { total: peerList.length, stale: stalePeers.map(({ id, nick, lastSeen }) => ({ id, nick, lastSeen })) },
+      outbox: { total: queue.length, due: dueQueue.map(({ id, attempts, nextAttemptAt }) => ({ id, attempts, nextAttemptAt })), expired: expiredQueue.map(({ id, queuedAt }) => ({ id, queuedAt })) },
+    };
+    report.summary = `Diagnostyka: historia ${report.history.entries}, peery ${report.peers.total} (nieaktualne ${stalePeers.length}), kolejka ${queue.length} (gotowe ${dueQueue.length}, wygasłe ${expiredQueue.length}).`;
+    return report;
+  }
+
   return {
     acceptMessage, updatePresence, expirePresence, removePeer, listPeers,
     enqueueMessage, flushOutbox, listOutbox, removeOutboxMessage, setOutboxSender,
     addHistory, listHistory, exportHistory, importHistory, loadHistory, mergeHistory, clearHistory,
     exportState, importState,
+    diagnoseState,
   };
 }

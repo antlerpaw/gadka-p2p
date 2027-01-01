@@ -332,3 +332,34 @@ test('full state import uses one clock snapshot and keeps all state on invalid p
   assert.equal(core.importState(JSON.stringify(invalid)).ok, false);
   assert.deepEqual(core.listPeers().map(peer => peer.id), ['remote']);
 });
+
+test('state diagnostics report history bounds, stale peers and actionable outbox items without mutating state', () => {
+  const { core, now, setNow } = setup({ presenceTimeoutMs: 100, outboxMaxAgeMs: 1000 });
+  core.addHistory({ nick: 'Ada', text: 'first', ts: now() - 2 });
+  core.addHistory({ nick: 'Bob', text: 'last', ts: now() - 1 });
+  core.updatePresence({ nick: 'Old' }, 'peer-old');
+  core.enqueueMessage('due', { nick: 'Ada', text: 'due', ts: now() }, () => true);
+  core.enqueueMessage('later', { nick: 'Ada', text: 'later', ts: now() }, () => true);
+  core.setOutboxSender('later', () => true);
+  setNow(now() + 101);
+  const report = core.diagnoseState();
+  assert.deepEqual(report.history, { entries: 2, oldestAt: now() - 103, newestAt: now() - 102 });
+  assert.equal(report.peers.total, 1);
+  assert.deepEqual(report.peers.stale.map(peer => peer.id), ['peer-old']);
+  assert.deepEqual(report.outbox.due.map(item => item.id), ['due', 'later']);
+  assert.deepEqual(report.outbox.expired, []);
+  assert.match(report.summary, /historia 2.*peery 1.*kolejka 2/);
+  assert.equal(core.listPeers().length, 1, 'diagnostics do not expire peers');
+  assert.equal(core.listOutbox().length, 2, 'diagnostics do not prune queue');
+});
+
+test('state diagnostics mark aged queue entries expired and handles empty state', () => {
+  const { core, now, setNow } = setup({ outboxMaxAgeMs: 50 });
+  assert.deepEqual(core.diagnoseState().history, { entries: 0, oldestAt: null, newestAt: null });
+  core.enqueueMessage('old', { nick: 'Ada', text: 'old', ts: now() }, () => true);
+  setNow(now() + 50);
+  const report = core.diagnoseState();
+  assert.deepEqual(report.outbox.due, []);
+  assert.deepEqual(report.outbox.expired.map(item => item.id), ['old']);
+  assert.equal(core.listOutbox().length, 0, 'listing performs its normal expiry pruning');
+});

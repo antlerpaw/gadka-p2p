@@ -12,9 +12,12 @@ History is local to the browser and is not sent to peers. JSON export/import use
 
 Full state merges resolve records with matching peer or outbox IDs deterministically. Peers use the newer `lastSeen`; outbox records use the newer queue time, then attempt count and retry time, with a stable record comparison for ties. `importState()` returns conflict counts in `result.conflicts` (`peers` and `outbox`). This deterministic merge supports pex and senis workflows across exported state files.
 
+The **diagnose local state** control reports history bounds, peers past their presence timeout, and outbox entries ready to retry or past their retention age. `diagnoseState()` is read-only: it does not expire peers or prune the queue.
+
 Hand drawn rule: no AI graphics, this page has no generated images.
 
 ## News
+- 2027-01-01: Added read-only local state diagnostics for history, peer freshness, and outbox status.
 - 2027-01-01: Added local persistent history and idempotent JSON history merge.
 - 2026-12-25: Fixed failed to load p2p library on phones. Trystero vendored locally instead of esm.run CDN, extra Nostr relays, mobile input zoom fix.
 - 2026-12-25: P2P chat live, room antlerpaw-gadka, presence, nicknames, no accounts.

@@ -14,7 +14,7 @@ form{display:flex;gap:8px;padding:12px;background:#1d1d2b} input,select,button{f
 <header><h1>antlerpaw #gadka p2p</h1><span id="status">connecting</span><span id="peers">peers 0</span>
 <label>nick <select id="nick"><option>cwel</option><option>debil</option><option>pedal</option><option>jan</option><option>guest</option></select></label></header>
 <main id="log"></main>
-<section id="history-tools" aria-label="Message history"><input id="history-search" type="search" placeholder="search local history"><button id="export-history" type="button">export history</button><button id="import-history" type="button">import history</button><button id="export-state" type="button">export full state</button><button id="import-state" type="button">import full state</button><input id="history-file" type="file" accept="application/json,.json" hidden></section>
+<section id="history-tools" aria-label="Message history"><input id="history-search" type="search" placeholder="search local history"><button id="export-history" type="button">export history</button><button id="import-history" type="button">import history</button><button id="export-state" type="button">export full state</button><button id="import-state" type="button">import full state</button><button id="diagnose-state" type="button">diagnose local state</button><input id="history-file" type="file" accept="application/json,.json" hidden></section>
 <form id="form"><input id="text" autocomplete="off" placeholder="message, no account, p2p" maxlength="2000"><button>send</button></form>
 <script type="module">
 import { createChatCore, formatTime } from './chat-core.js';
@@ -52,5 +52,6 @@ fileEl.onchange=async()=>{const file=fileEl.files?.[0];fileEl.value='';if(!file)
 const stateFile=document.createElement('input');stateFile.type='file';stateFile.accept='application/json,.json';stateFile.hidden=true;document.body.append(stateFile);
 document.querySelector('#export-state').onclick=()=>{const blob=new Blob([core.exportState()],{type:'application/json'});const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='gadka-state.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),0);};
 document.querySelector('#import-state').onclick=()=>stateFile.click();
+document.querySelector('#diagnose-state').onclick=()=>{const report=core.diagnoseState();add('system',report.summary,true);};
  stateFile.onchange=async()=>{const file=stateFile.files?.[0];stateFile.value='';if(!file)return;if(file.size>2_000_000){add('system','Import odrzucony: plik przekracza limit 2 MB.',true);return;}const result=core.importState(await file.text());add('system',result.report,true);if(result.ok){persistHistory();renderHistory();const peers=core.listPeers();peersEl.textContent='peers '+peers.length+' '+peers.map(peer=>peer.nick).join(', ');if(sendMsg)for(const item of core.listOutbox())core.setOutboxSender(item.id,message=>sendMsg(message));}};
 </script></body></html>
