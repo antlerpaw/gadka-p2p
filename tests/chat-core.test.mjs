@@ -272,3 +272,35 @@ test('full state import enforces document and merged queue limits', () => {
   assert.equal(core.listOutbox().length, 0);
   assert.equal(core.importState('x'.repeat(2_000_001)).ok, false);
 });
+
+test('full state merge deduplicates by id and replaces matching peer and outbox records', () => {
+  const { core, now } = setup({ outboxMaxSize: 4 });
+  core.addHistory({ nick: 'Ada', text: 'same', ts: now() });
+  core.updatePresence({ nick: 'Old' }, 'peer');
+  core.enqueueMessage('queue', { nick: 'Ada', text: 'old queued', ts: now() }, () => true);
+  const incoming = {
+    format: 'gadka-p2p-state', version: 1, exportedAt: now(),
+    history: [{ nick: 'Ada', text: 'same', ts: now(), kind: 'message' }, { nick: 'Bob', text: 'new', ts: now() + 1, kind: 'message' }],
+    peers: [{ id: 'peer', nick: 'New', lastSeen: now() }],
+    outbox: [{ id: 'queue', message: { nick: 'Ada', text: 'new queued', ts: now() }, queuedAt: now(), attempts: 2, nextAttemptAt: now() + 50 }],
+  };
+  const result = core.importState(JSON.stringify(incoming));
+  assert.equal(result.ok, true);
+  assert.deepEqual(core.listHistory().map(entry => entry.text), ['same', 'new']);
+  assert.deepEqual(core.listPeers().map(peer => peer.nick), ['New']);
+  assert.deepEqual(core.listOutbox().map(item => ({ text: item.message.text, attempts: item.attempts })), [{ text: 'new queued', attempts: 2 }]);
+});
+
+test('full state import uses one clock snapshot and keeps all state on invalid peer or outbox timestamps', () => {
+  let calls = 0;
+  const base = 1_700_000_000_000;
+  const core = createChatCore({ now: () => base + calls++ * 1000, maxAgeMs: 1500, futureToleranceMs: 100 });
+  const document = { format: 'gadka-p2p-state', version: 1, exportedAt: base, history: [],
+    peers: [{ id: 'remote', nick: 'Remote', lastSeen: base - 500 }], outbox: [] };
+  const result = core.importState(JSON.stringify(document));
+  assert.equal(result.ok, true);
+  assert.deepEqual(core.listPeers().map(peer => peer.id), ['remote']);
+  const invalid = { ...document, peers: [], outbox: [{ id: 'bad', message: { nick: 'n', text: 'x', ts: base }, queuedAt: base - 86_400_000, attempts: 0, nextAttemptAt: base }] };
+  assert.equal(core.importState(JSON.stringify(invalid)).ok, false);
+  assert.deepEqual(core.listPeers().map(peer => peer.id), ['remote']);
+});

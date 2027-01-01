@@ -128,6 +128,7 @@ export function createChatCore(options = {}) {
       !Array.isArray(parsed.peers) || !Array.isArray(parsed.outbox) || parsed.history.length > 10_000 ||
       parsed.peers.length > 1_000 || parsed.outbox.length > 1_000) return fail('niezgodny schemat lub limit elementów');
 
+    const importNow = config.now();
     const incomingHistory = [];
     for (const raw of parsed.history) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !['message', 'system'].includes(raw.kind)) return fail('nieprawidłowy wpis historii');
@@ -139,7 +140,7 @@ export function createChatCore(options = {}) {
     for (const raw of parsed.peers) {
       const id = cleanPeerId(raw?.id, config.maxPeerIdLength);
       const nick = cleanString(raw?.nick, config.maxNickLength);
-      if (!id || !nick || !Number.isFinite(raw?.lastSeen) || raw.lastSeen > config.now() + config.futureToleranceMs || raw.lastSeen < config.now() - config.maxAgeMs) return fail('nieprawidłowy peer');
+      if (!id || !nick || !Number.isFinite(raw?.lastSeen) || raw.lastSeen > importNow + config.futureToleranceMs || raw.lastSeen < importNow - config.maxAgeMs) return fail('nieprawidłowy peer');
       incomingPeers.set(id, { id, nick, lastSeen: raw.lastSeen });
     }
     const incomingOutbox = new Map();
@@ -147,8 +148,8 @@ export function createChatCore(options = {}) {
       const id = cleanPeerId(raw?.id, config.maxPeerIdLength);
       const message = validateMessage(raw?.message);
       if (!id || !message || !Number.isFinite(raw?.queuedAt) || !Number.isInteger(raw?.attempts) || raw.attempts < 0 ||
-        !Number.isFinite(raw?.nextAttemptAt) || raw.queuedAt > config.now() + config.futureToleranceMs ||
-        config.now() - raw.queuedAt >= config.outboxMaxAgeMs) return fail('nieprawidłowy lub wygasły wpis kolejki');
+        !Number.isFinite(raw?.nextAttemptAt) || raw.queuedAt > importNow + config.futureToleranceMs ||
+        importNow - raw.queuedAt >= config.outboxMaxAgeMs) return fail('nieprawidłowy lub wygasły wpis kolejki');
       incomingOutbox.set(id, { id, message, queuedAt: raw.queuedAt, attempts: raw.attempts, nextAttemptAt: raw.nextAttemptAt, send: () => false });
     }
     const nextHistory = uniqueHistory(replace ? incomingHistory : [...history, ...incomingHistory]).slice(-config.historyMaxSize);
