@@ -20,11 +20,14 @@ form{display:flex;gap:8px;padding:12px;background:#1d1d2b} input,select,button{f
 import { createChatCore, formatTime } from './chat-core.js';
 const log=document.querySelector('#log'),status=document.querySelector('#status'),peersEl=document.querySelector('#peers'),nickEl=document.querySelector('#nick'),searchEl=document.querySelector('#history-search');
 nickEl.value=localStorage.getItem('gadka-nick')||'guest';
+const HISTORY_KEY='gadka-history-v2';
+function persistHistory(){try{localStorage.setItem(HISTORY_KEY,core.exportHistory());}catch{status.textContent='history storage unavailable';}}
 function renderHistory(){log.replaceChildren();for(const item of core.listHistory({query:searchEl.value})){const d=document.createElement('div');d.className=item.kind==='system'?'sys':'msg';const b=document.createElement('b');b.textContent=item.nick+' ';d.append(b,document.createTextNode(item.text+(item.kind==='message'?'  '+formatTime(item.ts):'')));log.append(d);}log.scrollTop=log.scrollHeight;}
-function add(nick,text,sys=false){core.addHistory({nick,text,ts:Date.now()},sys?'system':'message');renderHistory();}
-add('system','joining room antlerpaw-gadka via nostr relays, WebRTC data channels',true);
+function add(nick,text,sys=false){core.addHistory({nick,text,ts:Date.now()},sys?'system':'message');persistHistory();renderHistory();}
 let sendMsg,sendPresence;
 const core=createChatCore();
+try{const saved=localStorage.getItem(HISTORY_KEY);if(saved)core.loadHistory(saved);}catch{status.textContent='history storage unavailable';}
+add('system','joining room antlerpaw-gadka via nostr relays, WebRTC data channels',true);
 try{
  const {joinRoom}=await import('./vendor/trystero-nostr.mjs?v=2');
  const relayUrls=['relay.damus.io','nos.lol','relay.nostr.band','nostr.mom','relay.primal.net','offchain.pub','eu.purplerelay.com','nostr.data.haus'];
@@ -45,5 +48,5 @@ searchEl.oninput=renderHistory;
 document.querySelector('#export-history').onclick=()=>{const blob=new Blob([core.exportHistory()],{type:'application/json'});const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='gadka-history.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),0);};
 const fileEl=document.querySelector('#history-file');
 document.querySelector('#import-history').onclick=()=>fileEl.click();
-fileEl.onchange=async()=>{const file=fileEl.files?.[0];fileEl.value='';if(!file)return;if(file.size>2_000_000){add('system','history file is too large',true);return;}const result=core.importHistory(await file.text());if(!result.ok){add('system','invalid history JSON',true);return;}renderHistory();};
+fileEl.onchange=async()=>{const file=fileEl.files?.[0];fileEl.value='';if(!file)return;if(file.size>2_000_000){add('system','history file is too large',true);return;}const result=core.mergeHistory(await file.text());if(!result.ok){add('system','invalid history JSON',true);return;}persistHistory();renderHistory();};
 </script></body></html>

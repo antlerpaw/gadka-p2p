@@ -148,7 +148,7 @@ test('outbox expires old entries before retrying and reports their ids', async (
 
 test('history stores bounded normalized entries, searches and filters without exposing internals', () => {
   const { core, now } = setup({ historyMaxSize: 2 });
-  assert.deepEqual(core.addHistory({ nick: ' Ada ', text: ' hello ', ts: now() }), { nick: 'Ada', text: 'hello', ts: now(), kind: 'message' });
+  assert.deepEqual(core.addHistory({ nick: ' Ada ', text: ' hello ', ts: now() }), { nick: 'Ada', text: 'hello', ts: now(), kind: 'message', id: `message:${now()}:Ada:hello` });
   core.addHistory({ nick: 'Bob', text: '<img src=x onerror=1>', ts: now() + 1 });
   core.addHistory({ nick: 'Ada', text: 'third', ts: now() + 2 });
   assert.deepEqual(core.listHistory().map(item => item.text), ['<img src=x onerror=1>', 'third']);
@@ -184,7 +184,37 @@ test('history import rejects oversized and incompatible documents', () => {
   const { core } = setup();
   assert.equal(core.importHistory('x'.repeat(2_000_001)).reason, 'invalid');
   for (const value of [null, [], { format: 'other', version: 1, messages: [] },
-    { format: 'gadka-p2p-history', version: 2, messages: [] }, { format: 'gadka-p2p-history', version: 1, messages: {} }]) {
+    { format: 'gadka-p2p-history', version: 3, messages: [] }, { format: 'gadka-p2p-history', version: 1, messages: {} }]) {
     assert.equal(core.importHistory(JSON.stringify(value)).ok, false);
   }
+});
+
+test('history merge is idempotent, chronologically ordered, and accepts v1 archives', () => {
+  const { core, now } = setup();
+  const older = { nick: 'Ada', text: 'older', ts: now() - 2 };
+  const newer = { nick: 'Bob', text: 'newer', ts: now() - 1 };
+  core.addHistory(newer);
+  const archive = JSON.stringify({ format: 'gadka-p2p-history', version: 1, messages: [
+    { ...older, kind: 'message' }, { ...newer, kind: 'message' },
+  ] });
+  assert.deepEqual(core.mergeHistory(archive), { ok: true, imported: 2, size: 2 });
+  assert.deepEqual(core.listHistory().map(item => item.text), ['older', 'newer']);
+  assert.deepEqual(core.mergeHistory(archive), { ok: true, imported: 2, size: 2 });
+  assert.equal(core.listHistory().length, 2);
+  assert.equal(core.exportHistory().includes('"version":2'), true);
+});
+
+test('loadHistory replaces local contents and rejects forged stable ids atomically', () => {
+  const { core, now } = setup();
+  core.addHistory({ nick: 'Local', text: 'keep?', ts: now() });
+  const invalid = JSON.stringify({ format: 'gadka-p2p-history', version: 2, messages: [
+    { nick: 'Remote', text: 'bad id', ts: now(), kind: 'message', id: 'forged' },
+  ] });
+  assert.deepEqual(core.loadHistory(invalid), { ok: false, reason: 'invalid' });
+  assert.equal(core.listHistory()[0].nick, 'Local');
+  const valid = JSON.stringify({ format: 'gadka-p2p-history', version: 2, messages: [
+    { nick: 'Remote', text: 'loaded', ts: now(), kind: 'message' },
+  ] });
+  assert.deepEqual(core.loadHistory(valid), { ok: true, imported: 1, size: 1 });
+  assert.deepEqual(core.listHistory().map(item => item.text), ['loaded']);
 });

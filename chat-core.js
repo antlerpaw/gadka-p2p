@@ -40,11 +40,32 @@ export function createChatCore(options = {}) {
   const outbox = new Map();
   const history = [];
 
-  function addHistory(data, kind = 'message') {
+  function historyId(message, kind) {
+    // Stable across exports/imports so merging the same archive is idempotent.
+    return `${kind}:${message.ts}:${message.nick}:${message.text}`;
+  }
+
+  function normalizeHistoryEntry(data, kind) {
     const message = validateMessage(data);
     if (!message || !['message', 'system'].includes(kind)) return null;
-    const entry = { ...message, kind };
+    return { ...message, kind, id: historyId(message, kind) };
+  }
+
+  function uniqueHistory(entries) {
+    const byId = new Map();
+    for (const entry of entries) {
+      const normalized = normalizeHistoryEntry(entry, entry.kind);
+      if (normalized) byId.set(normalized.id, normalized);
+    }
+    return [...byId.values()].sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id));
+  }
+
+  function addHistory(data, kind = 'message') {
+    const entry = normalizeHistoryEntry(data, kind);
+    if (!entry) return null;
+    if (history.some(item => item.id === entry.id)) return { ...entry };
     history.push(entry);
+    history.sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id));
     if (history.length > config.historyMaxSize) history.splice(0, history.length - config.historyMaxSize);
     return { ...entry };
   }
@@ -60,7 +81,7 @@ export function createChatCore(options = {}) {
   }
 
   function exportHistory() {
-    return JSON.stringify({ format: 'gadka-p2p-history', version: 1, messages: history });
+    return JSON.stringify({ format: 'gadka-p2p-history', version: 2, messages: history });
   }
 
   function importHistory(serialized, { replace = false } = {}) {
@@ -68,20 +89,23 @@ export function createChatCore(options = {}) {
     let parsed;
     try { parsed = JSON.parse(serialized); } catch { return { ok: false, reason: 'invalid' }; }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.format !== 'gadka-p2p-history' ||
-      parsed.version !== 1 || !Array.isArray(parsed.messages) || parsed.messages.length > 10_000) {
+      ![1, 2].includes(parsed.version) || !Array.isArray(parsed.messages) || parsed.messages.length > 10_000) {
       return { ok: false, reason: 'invalid' };
     }
     const incoming = [];
     for (const raw of parsed.messages) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !['message', 'system'].includes(raw.kind)) return { ok: false, reason: 'invalid' };
-      const message = validateMessage(raw);
-      if (!message) return { ok: false, reason: 'invalid' };
-      incoming.push({ ...message, kind: raw.kind });
+      const entry = normalizeHistoryEntry(raw, raw.kind);
+      if (!entry || (raw.id !== undefined && raw.id !== historyId(entry, entry.kind))) return { ok: false, reason: 'invalid' };
+      incoming.push(entry);
     }
-    const next = replace ? incoming : [...history, ...incoming];
+    const next = uniqueHistory(replace ? incoming : [...history, ...incoming]);
     history.splice(0, history.length, ...next.slice(-config.historyMaxSize));
     return { ok: true, imported: incoming.length, size: history.length };
   }
+
+  function loadHistory(serialized) { return importHistory(serialized, { replace: true }); }
+  function mergeHistory(serialized) { return importHistory(serialized); }
 
   function clearHistory() { const count = history.length; history.length = 0; return count; }
 
@@ -200,6 +224,6 @@ export function createChatCore(options = {}) {
   return {
     acceptMessage, updatePresence, expirePresence, removePeer, listPeers,
     enqueueMessage, flushOutbox, listOutbox, removeOutboxMessage,
-    addHistory, listHistory, exportHistory, importHistory, clearHistory,
+    addHistory, listHistory, exportHistory, importHistory, loadHistory, mergeHistory, clearHistory,
   };
 }
