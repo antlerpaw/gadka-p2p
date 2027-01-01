@@ -218,3 +218,57 @@ test('loadHistory replaces local contents and rejects forged stable ids atomical
   assert.deepEqual(core.loadHistory(valid), { ok: true, imported: 1, size: 1 });
   assert.deepEqual(core.listHistory().map(item => item.text), ['loaded']);
 });
+
+test('full state export and import preserve history, peers and retry metadata', async () => {
+  const { core, now, setNow } = setup();
+  core.addHistory({ nick: 'Ada', text: 'archived', ts: now() });
+  core.updatePresence({ nick: 'Bob' }, 'peer-b');
+  core.enqueueMessage('msg-1', { nick: 'Ada', text: 'pending', ts: now() }, () => true);
+  setNow(now() + 25);
+  const target = createChatCore({ now, outboxMaxSize: 3 });
+  const result = target.importState(core.exportState());
+  assert.equal(result.ok, true);
+  assert.match(result.report, /Import zakończony/);
+  assert.deepEqual(result.size, { history: 1, peers: 1, outbox: 1 });
+  assert.equal(target.listHistory()[0].text, 'archived');
+  assert.deepEqual(target.listPeers().map(({ id, nick }) => ({ id, nick })), [{ id: 'peer-b', nick: 'Bob' }]);
+  assert.deepEqual(target.listOutbox().map(item => ({ id: item.id, text: item.message.text, attempts: item.attempts })),
+    [{ id: 'msg-1', text: 'pending', attempts: 0 }]);
+  const sent = [];
+  assert.equal(target.setOutboxSender('msg-1', message => sent.push(message.text)), true);
+  assert.equal(target.setOutboxSender('missing', () => true), false);
+  assert.deepEqual((await target.flushOutbox()).results, [{ id: 'msg-1', status: 'sent' }]);
+  assert.deepEqual(sent, ['pending']);
+});
+
+test('full state import validates every section atomically and supports replace', () => {
+  const { core, now } = setup({ outboxMaxSize: 2 });
+  core.addHistory({ nick: 'Local', text: 'retained', ts: now() });
+  core.updatePresence({ nick: 'Local' }, 'local-peer');
+  const invalid = { format: 'gadka-p2p-state', version: 1, exportedAt: now(), history: [], peers: [], outbox: [
+    { id: 'bad', message: { nick: 'x', text: 'x', ts: now() }, queuedAt: now(), attempts: -1, nextAttemptAt: now() },
+  ] };
+  const failed = core.importState(JSON.stringify(invalid));
+  assert.equal(failed.ok, false);
+  assert.match(failed.report, /Stan nie został zmieniony/);
+  assert.equal(core.listHistory()[0].text, 'retained');
+  assert.equal(core.listPeers()[0].id, 'local-peer');
+  const source = createChatCore({ now });
+  source.addHistory({ nick: 'Remote', text: 'replacement', ts: now() });
+  source.updatePresence({ nick: 'Remote' }, 'remote-peer');
+  const replaced = core.importState(source.exportState(), { replace: true });
+  assert.equal(replaced.ok, true);
+  assert.deepEqual(core.listHistory().map(item => item.text), ['replacement']);
+  assert.deepEqual(core.listPeers().map(peer => peer.id), ['remote-peer']);
+});
+
+test('full state import enforces document and merged queue limits', () => {
+  const { core, now } = setup({ outboxMaxSize: 1 });
+  const document = { format: 'gadka-p2p-state', version: 1, exportedAt: now(), history: [], peers: [], outbox: [
+    { id: 'one', message: { nick: 'n', text: 'x', ts: now() }, queuedAt: now(), attempts: 0, nextAttemptAt: now() },
+    { id: 'two', message: { nick: 'n', text: 'y', ts: now() }, queuedAt: now(), attempts: 0, nextAttemptAt: now() },
+  ] };
+  assert.equal(core.importState(JSON.stringify(document)).ok, false);
+  assert.equal(core.listOutbox().length, 0);
+  assert.equal(core.importState('x'.repeat(2_000_001)).ok, false);
+});

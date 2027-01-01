@@ -109,6 +109,59 @@ export function createChatCore(options = {}) {
 
   function clearHistory() { const count = history.length; history.length = 0; return count; }
 
+  function exportState() {
+    return JSON.stringify({
+      format: 'gadka-p2p-state', version: 1, exportedAt: config.now(),
+      history: JSON.parse(exportHistory()).messages,
+      peers: listPeers().map(({ id, nick, lastSeen }) => ({ id, nick, lastSeen })),
+      outbox: listOutbox().map(({ id, message, queuedAt, attempts, nextAttemptAt }) => ({ id, message, queuedAt, attempts, nextAttemptAt })),
+    });
+  }
+
+  function importState(serialized, { replace = false } = {}) {
+    const fail = reason => ({ ok: false, reason, report: `Import odrzucony: ${reason}. Stan nie został zmieniony.` });
+    if (typeof serialized !== 'string' || serialized.length > 2_000_000) return fail('nieprawidłowy plik lub przekroczony limit 2 MB');
+    let parsed;
+    try { parsed = JSON.parse(serialized); } catch { return fail('nieprawidłowy JSON'); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.format !== 'gadka-p2p-state' ||
+      parsed.version !== 1 || !Number.isFinite(parsed.exportedAt) || !Array.isArray(parsed.history) ||
+      !Array.isArray(parsed.peers) || !Array.isArray(parsed.outbox) || parsed.history.length > 10_000 ||
+      parsed.peers.length > 1_000 || parsed.outbox.length > 1_000) return fail('niezgodny schemat lub limit elementów');
+
+    const incomingHistory = [];
+    for (const raw of parsed.history) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !['message', 'system'].includes(raw.kind)) return fail('nieprawidłowy wpis historii');
+      const entry = normalizeHistoryEntry(raw, raw.kind);
+      if (!entry || (raw.id !== undefined && raw.id !== historyId(entry, entry.kind))) return fail('nieprawidłowy wpis historii');
+      incomingHistory.push(entry);
+    }
+    const incomingPeers = new Map();
+    for (const raw of parsed.peers) {
+      const id = cleanPeerId(raw?.id, config.maxPeerIdLength);
+      const nick = cleanString(raw?.nick, config.maxNickLength);
+      if (!id || !nick || !Number.isFinite(raw?.lastSeen) || raw.lastSeen > config.now() + config.futureToleranceMs || raw.lastSeen < config.now() - config.maxAgeMs) return fail('nieprawidłowy peer');
+      incomingPeers.set(id, { id, nick, lastSeen: raw.lastSeen });
+    }
+    const incomingOutbox = new Map();
+    for (const raw of parsed.outbox) {
+      const id = cleanPeerId(raw?.id, config.maxPeerIdLength);
+      const message = validateMessage(raw?.message);
+      if (!id || !message || !Number.isFinite(raw?.queuedAt) || !Number.isInteger(raw?.attempts) || raw.attempts < 0 ||
+        !Number.isFinite(raw?.nextAttemptAt) || raw.queuedAt > config.now() + config.futureToleranceMs ||
+        config.now() - raw.queuedAt >= config.outboxMaxAgeMs) return fail('nieprawidłowy lub wygasły wpis kolejki');
+      incomingOutbox.set(id, { id, message, queuedAt: raw.queuedAt, attempts: raw.attempts, nextAttemptAt: raw.nextAttemptAt, send: () => false });
+    }
+    const nextHistory = uniqueHistory(replace ? incomingHistory : [...history, ...incomingHistory]).slice(-config.historyMaxSize);
+    const nextPeers = replace ? new Map(incomingPeers) : new Map([...peers, ...incomingPeers]);
+    const nextOutbox = replace ? new Map(incomingOutbox) : new Map([...outbox, ...incomingOutbox]);
+    if (nextPeers.size > 1_000 || nextOutbox.size > config.outboxMaxSize) return fail('limit po scaleniu przekroczony');
+    history.splice(0, history.length, ...nextHistory);
+    peers.clear(); for (const [id, peer] of nextPeers) peers.set(id, peer);
+    outbox.clear(); for (const [id, item] of nextOutbox) outbox.set(id, item);
+    const report = `Import zakończony: historia ${incomingHistory.length}, peery ${incomingPeers.size}, kolejka ${incomingOutbox.size}; razem po imporcie ${history.length}, ${peers.size}, ${outbox.size}.`;
+    return { ok: true, imported: { history: incomingHistory.length, peers: incomingPeers.size, outbox: incomingOutbox.size }, size: { history: history.length, peers: peers.size, outbox: outbox.size }, report };
+  }
+
   function pruneOutbox(now = config.now()) {
     const expired = [];
     for (const [id, item] of outbox) {
@@ -175,6 +228,14 @@ export function createChatCore(options = {}) {
 
   function removeOutboxMessage(messageId) { return outbox.delete(messageId); }
 
+  function setOutboxSender(messageId, send) {
+    const item = outbox.get(messageId);
+    if (!item || typeof send !== 'function') return false;
+    item.send = send;
+    item.nextAttemptAt = Math.min(item.nextAttemptAt, config.now());
+    return true;
+  }
+
   function acceptMessage(data, peerId) {
     const now = config.now();
     const id = cleanPeerId(peerId, config.maxPeerIdLength);
@@ -223,7 +284,8 @@ export function createChatCore(options = {}) {
 
   return {
     acceptMessage, updatePresence, expirePresence, removePeer, listPeers,
-    enqueueMessage, flushOutbox, listOutbox, removeOutboxMessage,
+    enqueueMessage, flushOutbox, listOutbox, removeOutboxMessage, setOutboxSender,
     addHistory, listHistory, exportHistory, importHistory, loadHistory, mergeHistory, clearHistory,
+    exportState, importState,
   };
 }
