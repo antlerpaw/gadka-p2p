@@ -8,22 +8,24 @@ h1{font-size:18px;margin:0} #status{color:#9f9} #peers{color:#fc9}
 #log{flex:1;overflow:auto;padding:12px;line-height:1.5} .msg b{color:#f9c} .sys{color:#888}
 #history-tools{display:flex;gap:8px;padding:8px 12px;background:#181820;align-items:center;flex-wrap:wrap} #history-search{flex:1;min-width:120px}
 form{display:flex;gap:8px;padding:12px;background:#1d1d2b} input,select,button{font:inherit;font-size:16px;padding:10px;border-radius:8px;border:1px solid #444;background:#222;color:#eee}
-#text{flex:1;min-width:0} button{background:#5b2a86;cursor:pointer}
+mark{background:#ffda73;color:#111} #text{flex:1;min-width:0} button{background:#5b2a86;cursor:pointer}
 @media (max-width:640px){header{padding:8px;gap:6px}h1{font-size:15px}form{padding:8px}#log{padding:8px}}
 </style></head><body>
 <header><h1>antlerpaw #gadka p2p</h1><span id="status">connecting</span><span id="peers">peers 0</span>
 <label>nick <select id="nick"><option>cwel</option><option>debil</option><option>pedal</option><option>jan</option><option>guest</option></select></label></header>
 <main id="log"></main>
-<section id="history-tools" aria-label="Message history"><input id="history-search" type="search" placeholder="search local history"><label>from <input id="history-from" type="date"></label><label>to <input id="history-to" type="date"></label><button id="export-history" type="button">export history</button><button id="import-history" type="button">import history</button><button id="clear-history" type="button">clear local history</button><button id="export-state" type="button">export full state</button><button id="import-state" type="button">import full state</button><button id="diagnose-state" type="button">diagnose local state</button><input id="history-file" type="file" accept="application/json,.json" hidden></section>
+<section id="history-tools" aria-label="Message history"><input id="history-search" type="search" aria-label="Search local history" placeholder="search local history"><output id="history-count" aria-live="polite"></output><label>from <input id="history-from" type="date"></label><label>to <input id="history-to" type="date"></label><button id="export-history" type="button">export history</button><button id="import-history" type="button">import history</button><button id="clear-history" type="button">clear local history</button><button id="export-state" type="button">export full state</button><button id="import-state" type="button">import full state</button><button id="diagnose-state" type="button">diagnose local state</button><input id="history-file" type="file" accept="application/json,.json" hidden></section>
 <form id="form"><input id="text" autocomplete="off" placeholder="message, no account, p2p" maxlength="2000"><button>send</button></form>
 <script type="module">
 import { createChatCore, formatTime, HISTORY_FILE_MAX_BYTES } from './chat-core.js';
 import { clearLocalHistory, exportHistoryByDate } from './history-controls.js';
+import { searchRanges } from './history-search.js';
 const log=document.querySelector('#log'),status=document.querySelector('#status'),peersEl=document.querySelector('#peers'),nickEl=document.querySelector('#nick'),searchEl=document.querySelector('#history-search');
 nickEl.value=localStorage.getItem('gadka-nick')||'guest';
 const HISTORY_KEY='gadka-history-v2';
 function persistHistory(){try{localStorage.setItem(HISTORY_KEY,core.exportHistory());return true;}catch{status.textContent='history storage unavailable';return false;}}
-function renderHistory(){log.replaceChildren();for(const item of core.listHistory({query:searchEl.value})){const d=document.createElement('div');d.className=item.kind==='system'?'sys':'msg';const b=document.createElement('b');b.textContent=item.nick+' ';d.append(b,document.createTextNode(item.text+(item.kind==='message'?'  '+formatTime(item.ts):'')));log.append(d);}log.scrollTop=log.scrollHeight;}
+function appendHighlighted(parent, text, query){let pos=0;for(const {start,end} of searchRanges(text,query)){parent.append(document.createTextNode(text.slice(pos,start)));const mark=document.createElement('mark');mark.append(document.createTextNode(text.slice(start,end)));parent.append(mark);pos=end;}parent.append(document.createTextNode(text.slice(pos)));}
+function renderHistory(){const query=searchEl.value,items=core.listHistory({query});log.replaceChildren();for(const item of items){const d=document.createElement('div');d.className=item.kind==='system'?'sys':'msg';const b=document.createElement('b');appendHighlighted(b,item.nick,query);b.append(document.createTextNode(' '));d.append(b);appendHighlighted(d,item.text,query);if(item.kind==='message')d.append(document.createTextNode('  '+formatTime(item.ts)));log.append(d);}document.querySelector('#history-count').textContent=items.length+' matches';log.scrollTop=log.scrollHeight;}
 function add(nick,text,sys=false){core.addHistory({nick,text,ts:Date.now()},sys?'system':'message');persistHistory();renderHistory();}
 let sendMsg,sendPresence;
 const core=createChatCore();

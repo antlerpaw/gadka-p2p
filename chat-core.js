@@ -1,3 +1,5 @@
+import { matchesHistory } from './history-search.js';
+
 export const HISTORY_FILE_MAX_BYTES = 2_000_000;
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
@@ -109,12 +111,12 @@ export function createChatCore(options = {}) {
   }
 
   function listHistory({ query = '', nick = '', since = -Infinity, until = Infinity, limit = config.historyMaxSize } = {}) {
-    const search = typeof query === 'string' ? query.trim().toLocaleLowerCase() : '';
+    const search = typeof query === 'string' ? query : '';
     const author = typeof nick === 'string' ? nick.trim().toLocaleLowerCase() : '';
     const safeLimit = Number.isInteger(limit) && limit >= 0 ? limit : config.historyMaxSize;
     return history.filter(item => item.ts >= since && item.ts <= until &&
       (!author || item.nick.toLocaleLowerCase() === author) &&
-      (!search || item.nick.toLocaleLowerCase().includes(search) || item.text.toLocaleLowerCase().includes(search)))
+      matchesHistory(item, search))
       .slice(-safeLimit).map(item => ({ ...item }));
   }
 

@@ -10,6 +10,8 @@ How it works: Trystero 0.21.5 over public Nostr relays for signaling, WebRTC dat
 
 History is local to the browser and is not sent to peers. JSON export/import uses stable entry IDs so merging the same archive more than once does not duplicate entries. Older version 1 archives remain importable. History files are limited to 2,000,000 bytes; invalid files leave the current history unchanged. Imports merge with local history, keeping at most the newest 500 entries. The full state export includes history, currently known peers, and pending outbox metadata; importing validates the complete document before changing anything and supports merging or replacing local state. Imported outbox entries have no saved transport callback and need a fresh send callback before delivery.
 
+Use **search local history** to filter messages by author or content, ignoring case and Polish diacritics. Matching text is highlighted and the counter shows matching entries. Clear the search to restore the full history.
+
 Use the optional **from** and **to** dates beside **export history** to export an inclusive range of local calendar days. Leave either date empty for an open-ended range, or both empty for all history. The search field does not affect the export. The resulting JSON can be imported normally.
 
 Use **clear local history** to delete this browser's saved and displayed history after confirmation. This does not delete copies on other devices or previously exported files. If browser storage cannot be accessed, the history is left intact and the status reports the error.
