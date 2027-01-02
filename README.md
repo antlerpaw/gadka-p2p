@@ -10,6 +10,8 @@ How it works: Trystero 0.21.5 over public Nostr relays for signaling, WebRTC dat
 
 History is local to the browser and is not sent to peers. JSON export/import uses stable entry IDs so merging the same archive more than once does not duplicate entries. Older version 1 archives remain importable. The full state export includes history, currently known peers, and pending outbox metadata; importing validates the complete document before changing anything and supports merging or replacing local state. Imported outbox entries have no saved transport callback and need a fresh send callback before delivery.
 
+Use **clear local history** to delete this browser's saved and displayed history after confirmation. This does not delete copies on other devices or previously exported files. If browser storage cannot be accessed, the history is left intact and the status reports the error.
+
 Full state exports use version 2 with a CRC-32 checksum of the UTF-8 bytes of the compact JSON document without its `checksum` property. The checksum detects accidental corruption, not intentional changes; property order is significant, while whitespace around JSON values is not. Version 1 state files remain importable without an integrity check, so only version 2 files can detect corruption through the checksum. Invalid files are rejected before local state changes.
 
 Full state merges resolve records with matching peer or outbox IDs deterministically. Peers use the newer `lastSeen`; outbox records use the newer queue time, then attempt count and retry time, with a stable record comparison for ties. `importState()` returns conflict counts in `result.conflicts` (`peers` and `outbox`). This deterministic merge supports pex and senis workflows across exported state files.
