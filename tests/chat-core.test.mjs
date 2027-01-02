@@ -298,6 +298,8 @@ test('full state merge reports conflicts and converges on the same peer and outb
     replica.updatePresence({ nick: peer }, 'shared-peer');
     replica.enqueueMessage('shared-message', { nick: 'Ada', text: queuedText, ts: now() }, () => true);
     const state = JSON.parse(replica.exportState());
+    state.version = 1;
+    delete state.checksum;
     state.outbox[0].attempts = attempts;
     state.outbox[0].nextAttemptAt = nextAttemptAt;
     return JSON.stringify(state);
@@ -362,4 +364,39 @@ test('state diagnostics mark aged queue entries expired and handles empty state'
   assert.deepEqual(report.outbox.due, []);
   assert.deepEqual(report.outbox.expired.map(item => item.id), ['old']);
   assert.equal(core.listOutbox().length, 0, 'listing performs its normal expiry pruning');
+});
+
+
+test('state checksum detects corruption without changing any local state', () => {
+  const { core, now } = setup();
+  core.addHistory({ nick: 'Local', text: 'keep', ts: now() });
+  core.updatePresence({ nick: 'Local' }, 'local-peer');
+  core.enqueueMessage('local-message', { nick: 'Local', text: 'pending', ts: now() }, () => true);
+  const original = core.exportState();
+  const snapshot = JSON.parse(original);
+  assert.equal(snapshot.version, 2);
+  assert.match(snapshot.checksum, /^[0-9a-f]{8}$/);
+  assert.equal(core.importState(JSON.stringify(snapshot, null, 2)).ok, true);
+  const damaged = JSON.parse(original);
+  damaged.history[0].text = 'changed';
+  for (const replace of [false, true]) {
+    assert.match(core.importState(JSON.stringify(damaged), { replace }).reason, /suma kontrolna/);
+    assert.equal(core.exportState(), original);
+  }
+  for (const checksum of [undefined, '00000000', 'bad']) {
+    const invalid = { ...snapshot, checksum };
+    assert.equal(core.importState(JSON.stringify(invalid), { replace: true }).ok, false);
+    assert.equal(core.exportState(), original);
+  }
+  const legacy = { ...snapshot, version: 1 };
+  assert.equal(core.importState(JSON.stringify(legacy)).ok, false);
+  delete legacy.checksum;
+  assert.equal(core.importState(JSON.stringify(legacy)).ok, true);
+});
+
+test('state checksum matches a known CRC-32 vector and rejects deeply nested input', () => {
+  const core = createChatCore({ now: () => 1_700_000_000_000 });
+  assert.equal(JSON.parse(core.exportState()).checksum, '4bc32292');
+  const deep = '{"format":"gadka-p2p-state","version":2,"exportedAt":1700000000000,"history":[],"peers":[],"outbox":[],"extra":' + '['.repeat(20000) + '0' + ']'.repeat(20000) + ',"checksum":"00000000"}';
+  assert.equal(core.importState(deep).ok, false);
 });

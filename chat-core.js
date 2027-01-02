@@ -1,5 +1,15 @@
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 
+// CRC-32 over the UTF-8 JSON payload detects accidental corruption, not tampering.
+function stateChecksum(payload) {
+  let crc = 0xffffffff;
+  for (const byte of new TextEncoder().encode(JSON.stringify(payload))) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return ((crc ^ 0xffffffff) >>> 0).toString(16).padStart(8, '0');
+}
+
 export function cleanString(value, maxLength) {
   if (typeof value !== 'string') return null;
   const cleaned = value.replace(CONTROL_CHARS, '').trim().slice(0, maxLength).trim();
@@ -131,12 +141,13 @@ export function createChatCore(options = {}) {
   function clearHistory() { const count = history.length; history.length = 0; return count; }
 
   function exportState() {
-    return JSON.stringify({
-      format: 'gadka-p2p-state', version: 1, exportedAt: config.now(),
+    const payload = {
+      format: 'gadka-p2p-state', version: 2, exportedAt: config.now(),
       history: JSON.parse(exportHistory()).messages,
       peers: listPeers().map(({ id, nick, lastSeen }) => ({ id, nick, lastSeen })),
       outbox: listOutbox().map(({ id, message, queuedAt, attempts, nextAttemptAt }) => ({ id, message, queuedAt, attempts, nextAttemptAt })),
-    });
+    };
+    return JSON.stringify({ ...payload, checksum: stateChecksum(payload) });
   }
 
   function importState(serialized, { replace = false } = {}) {
@@ -145,9 +156,19 @@ export function createChatCore(options = {}) {
     let parsed;
     try { parsed = JSON.parse(serialized); } catch { return fail('nieprawidłowy JSON'); }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.format !== 'gadka-p2p-state' ||
-      parsed.version !== 1 || !Number.isFinite(parsed.exportedAt) || !Array.isArray(parsed.history) ||
+      ![1, 2].includes(parsed.version) || !Number.isFinite(parsed.exportedAt) || !Array.isArray(parsed.history) ||
       !Array.isArray(parsed.peers) || !Array.isArray(parsed.outbox) || parsed.history.length > 10_000 ||
       parsed.peers.length > 1_000 || parsed.outbox.length > 1_000) return fail('niezgodny schemat lub limit elementów');
+    if (parsed.version === 2) {
+      const { checksum, ...payload } = parsed;
+      try {
+        if (typeof checksum !== 'string' || !/^[0-9a-f]{8}$/.test(checksum) || checksum !== stateChecksum(payload)) {
+          return fail('nieprawidłowa suma kontrolna');
+        }
+      } catch { return fail('nieprawidłowa suma kontrolna'); }
+    } else if (Object.hasOwn(parsed, 'checksum')) {
+      return fail('niezgodny schemat');
+    }
 
     const importNow = config.now();
     const incomingHistory = [];
