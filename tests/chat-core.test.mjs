@@ -400,3 +400,34 @@ test('state checksum matches a known CRC-32 vector and rejects deeply nested inp
   const deep = '{"format":"gadka-p2p-state","version":2,"exportedAt":1700000000000,"history":[],"peers":[],"outbox":[],"extra":' + '['.repeat(20000) + '0' + ']'.repeat(20000) + ',"checksum":"00000000"}';
   assert.equal(core.importState(deep).ok, false);
 });
+
+test('history file round-trip retains old messages and repeated imports do not duplicate them', () => {
+  let clock = 1_700_000_000_000;
+  const source = createChatCore({ now: () => clock });
+  source.addHistory({ nick: 'guest', text: 'hello', ts: clock });
+  const archive = source.exportHistory();
+  clock += 24 * 60 * 60_000;
+  const target = createChatCore({ now: () => clock });
+  assert.equal(target.mergeHistory(archive).ok, true);
+  assert.equal(target.mergeHistory(archive).ok, true);
+  assert.deepEqual(target.listHistory(), source.listHistory());
+  const reload = createChatCore({ now: () => clock });
+  assert.equal(reload.loadHistory(target.exportHistory()).ok, true);
+  assert.deepEqual(reload.listHistory(), source.listHistory());
+});
+
+test('history file rejects corrupt entries and UTF-8 files over the byte limit atomically', () => {
+  const core = createChatCore({ now: () => 1000 });
+  core.addHistory({ nick: 'guest', text: 'keep', ts: 1000 });
+  const before = core.exportHistory();
+  const entry = { nick: 'guest', text: 'valid', ts: 1000, kind: 'message' };
+  for (const bad of [
+    '{',
+    JSON.stringify({ format: 'gadka-p2p-history', version: 2, messages: [entry, { ...entry, text: '  altered  ' }] }),
+    JSON.stringify({ format: 'gadka-p2p-history', version: 2, messages: [{ ...entry, ts: '1000' }] }),
+    JSON.stringify({ format: 'gadka-p2p-history', version: 2, messages: [], padding: 'ą'.repeat(1_000_000) }),
+  ]) {
+    assert.equal(core.mergeHistory(bad).ok, false);
+    assert.equal(core.exportHistory(), before);
+  }
+});

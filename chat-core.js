@@ -1,3 +1,5 @@
+export const HISTORY_FILE_MAX_BYTES = 2_000_000;
+
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 // CRC-32 over the UTF-8 JSON payload detects accidental corruption, not tampering.
@@ -56,8 +58,12 @@ export function createChatCore(options = {}) {
   }
 
   function normalizeHistoryEntry(data, kind) {
-    const message = validateMessage(data);
-    if (!message || !['message', 'system'].includes(kind)) return null;
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !['message', 'system'].includes(kind)) return null;
+    const nick = cleanString(data.nick, config.maxNickLength);
+    const text = cleanString(data.text, config.maxTextLength);
+    if (!nick || nick !== data.nick || !text || text !== data.text ||
+      !Number.isFinite(data.ts) || Math.abs(data.ts) > 8.64e15) return null;
+    const message = { nick, text, ts: data.ts };
     return { ...message, kind, id: historyId(message, kind) };
   }
 
@@ -92,7 +98,8 @@ export function createChatCore(options = {}) {
   }
 
   function addHistory(data, kind = 'message') {
-    const entry = normalizeHistoryEntry(data, kind);
+    const message = validateMessage(data);
+    const entry = message && normalizeHistoryEntry(message, kind);
     if (!entry) return null;
     if (history.some(item => item.id === entry.id)) return { ...entry };
     history.push(entry);
@@ -116,7 +123,7 @@ export function createChatCore(options = {}) {
   }
 
   function importHistory(serialized, { replace = false } = {}) {
-    if (typeof serialized !== 'string' || serialized.length > 2_000_000) return { ok: false, reason: 'invalid' };
+    if (typeof serialized !== 'string' || new TextEncoder().encode(serialized).length > HISTORY_FILE_MAX_BYTES) return { ok: false, reason: 'invalid' };
     let parsed;
     try { parsed = JSON.parse(serialized); } catch { return { ok: false, reason: 'invalid' }; }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.format !== 'gadka-p2p-history' ||
